@@ -1,0 +1,57 @@
+# Render Blueprint for the Nyaya Shield backend.
+# In Render: New -> Blueprint -> connect this repo -> Render reads this file.
+# Env vars marked `sync: false` are secrets/deployment-specific values you
+# fill in yourself in the Render dashboard — never committed here.
+services:
+  - type: web
+    name: nyaya-shield-backend
+    runtime: python
+    region: singapore
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        value: sqlite:///./test.db
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB
+        value: nyaya_shield
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-20b
+      - key: GEMINI_API_KEY
+        sync: false
+      # Set this to your deployed Vercel URL(s), comma-separated, once you
+      # have it — e.g. https://nyaya-shield.vercel.app
+      - key: CORS_ORIGINS
+        sync: false
+      - key: EVIDENCE_STORAGE_DIR
+        value: storage/evidence
+      - key: MAX_UPLOAD_MB
+        value: "10"
+      - key: ALLOWED_EVIDENCE_EXTENSIONS
+        value: .jpg,.jpeg,.png,.gif,.webp,.pdf,.mp3,.wav,.m4a,.ogg
+      - key: RATE_LIMIT_CHAT
+        value: 20/minute
+      - key: RATE_LIMIT_UPLOAD
+        value: 10/minute
+      - key: CLASSIFIER_MODE
+        value: keyword
+      - key: LOCAL_EMBEDDING_MODEL
+        value: all-MiniLM-L6-v2
+      - key: RAG_MIN_SIMILARITY
+        value: "0.25"
+      - key: RAG_TOP_K
+        value: "5"

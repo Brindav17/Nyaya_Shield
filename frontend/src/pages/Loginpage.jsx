@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useAuth } from "../context/AuthContext";
 
 const SCALES_SVG = () => (
   <svg viewBox="0 0 200 200" style={{ width: "100%", height: "100%" }} fill="none">
@@ -25,69 +26,47 @@ const SCALES_SVG = () => (
 );
 
 export default function LoginPage({ onLogin }) {
+  const { register, login } = useAuth();
   const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
   const [isRegister, setIsRegister] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [shake, setShake] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     setTimeout(() => setMounted(true), 100);
   }, []);
 
-
-  const handleSubmit = async () => {
-  if (!name.trim() || !phone.trim()) {
+  const fail = (msg) => {
+    setError(msg);
     setShake(true);
     setTimeout(() => setShake(false), 600);
-    return;
-  }
+  };
 
-  try {
-    const endpoint = isRegister
-      ? "http://127.0.0.1:8000/auth/signup"
-      : "http://127.0.0.1:8000/auth/login";
+  const handleSubmit = async () => {
+    setError("");
+    if (isRegister && !name.trim()) return fail("Please enter your name.");
+    if (!email.trim() || !password.trim()) return fail("Email and password are required.");
+    if (password.length < 6) return fail("Password must be at least 6 characters.");
 
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        name,
-        phone,
-        password: name   
-      })
-    });
-
-    const data = await res.json();
-
-    if (isRegister) {
-      alert("Account created! Now login.");
-      setIsRegister(false);
-      return;
+    setSubmitting(true);
+    try {
+      if (isRegister) {
+        await register({ name, email, password, phone: phone || undefined });
+      } else {
+        await login({ email, password });
+      }
+      onLogin();
+    } catch (err) {
+      fail(err?.response?.data?.detail || "Something went wrong. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
-
-    if (data.token) {
-      localStorage.setItem("token", data.token);
-
-      const profileRes = await fetch("http://127.0.0.1:8000/user/profile", {
-        headers: {
-          Authorization: `Bearer ${data.token}`
-        }
-      });
-
-      const profile = await profileRes.json();
-      onLogin(profile);
-    } else {
-      alert(data.detail || "Error");
-    }
-
-  } catch (err) {
-    console.error(err);
-    alert("Server error");
-  }
-};
+  };
 
 
   return (
@@ -265,31 +244,69 @@ export default function LoginPage({ onLogin }) {
               }
             `}</style>
 
+            {isRegister && (
+              <div>
+                <label className="input-label">Your Name</label>
+                <input
+                  className="input-field"
+                  placeholder="Enter your full name"
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  onKeyDown={e => e.key === "Enter" && handleSubmit()}
+                />
+              </div>
+            )}
+
             <div>
-              <label className="input-label">Your Name</label>
+              <label className="input-label">Email Address</label>
               <input
                 className="input-field"
-                placeholder="Enter your full name"
-                value={name}
-                onChange={e => setName(e.target.value)}
+                placeholder="you@example.com"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
                 onKeyDown={e => e.key === "Enter" && handleSubmit()}
+                type="email"
+                autoComplete="email"
               />
             </div>
 
+            {isRegister && (
+              <div>
+                <label className="input-label">Phone Number (Optional)</label>
+                <input
+                  className="input-field"
+                  placeholder="+91 XXXXX XXXXX"
+                  value={phone}
+                  onChange={e => setPhone(e.target.value)}
+                  onKeyDown={e => e.key === "Enter" && handleSubmit()}
+                  type="tel"
+                />
+              </div>
+            )}
+
             <div>
-              <label className="input-label">Phone Number</label>
+              <label className="input-label">Password</label>
               <input
                 className="input-field"
-                placeholder="+91 XXXXX XXXXX"
-                value={phone}
-                onChange={e => setPhone(e.target.value)}
+                placeholder="At least 6 characters"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
                 onKeyDown={e => e.key === "Enter" && handleSubmit()}
-                type="tel"
+                type="password"
+                autoComplete={isRegister ? "new-password" : "current-password"}
               />
             </div>
 
-            <button className="btn-primary" onClick={handleSubmit} style={{ marginTop: "0.5rem" }}>
-              <span>{isRegister ? "Create Account & Continue" : "Enter Safely →"}</span>
+            {error && (
+              <p style={{ fontSize: "0.78rem", color: "var(--rust)", marginTop: "-1rem" }}>{error}</p>
+            )}
+
+            <button className="btn-primary" onClick={handleSubmit} disabled={submitting} style={{ marginTop: "0.5rem" }}>
+              <span>
+                {submitting
+                  ? "Please wait…"
+                  : isRegister ? "Create Account & Continue" : "Enter Safely →"}
+              </span>
             </button>
           </div>
 

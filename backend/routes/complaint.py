@@ -31,11 +31,12 @@ def health():
 
 @router.post("/generate")
 def generate(req: ComplaintRequest, user=Depends(get_current_user)):
-    structured = generate_complaint(req.dict())
+    structured, generated_by = generate_complaint(req.dict())
     record = {
         "user_id": user.id,
         "input": req.dict(),
         "structured": structured,
+        "generated_by": generated_by,
         "created_at": datetime.utcnow().isoformat(),
     }
     res = complaints_collection.insert_one(record)

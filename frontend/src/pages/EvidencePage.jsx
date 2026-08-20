@@ -1,17 +1,5 @@
 import { useState, useCallback } from "react";
-
-// ── CLOUDINARY CONFIG ─────────────────────────────────────────────────────────
-// 🔧 SETUP (5 minutes):
-// 1. Go to cloudinary.com → Sign up free (25GB storage, no credit card)
-// 2. Copy your Cloud Name from the Dashboard
-// 3. Settings → Upload → Add upload preset → set to "Unsigned" → copy preset name
-// 4. Replace the two values below:
-const CLOUDINARY_CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
-const CLOUDINARY_UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
-
-const CLOUDINARY_CONFIGURED =
-  CLOUDINARY_CLOUD_NAME !== "YOUR_CLOUD_NAME" &&
-  CLOUDINARY_UPLOAD_PRESET !== "YOUR_UPLOAD_PRESET";
+import { evidenceApi } from "../api";
 
 // ── UTILITIES ─────────────────────────────────────────────────────────────────
 async function sha256(file) {
@@ -19,36 +7,6 @@ async function sha256(file) {
   const hashBuffer = await crypto.subtle.digest("SHA-256", buffer);
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function uploadToCloudinary(file) {
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-
-  const resourceType = file.type.startsWith("video/")
-    ? "video"
-    : file.type.startsWith("audio/")
-    ? "video"
-    : file.type.startsWith("image/")
-    ? "image"
-    : "raw";
-
-  const endpoint = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`;
-
-  const res = await fetch(endpoint, { method: "POST", body: formData });
-  if (!res.ok) {
-    const errData = await res.json();
-    console.error("Cloudinary error details:", JSON.stringify(errData));
-    throw new Error("Cloudinary upload failed");
-  }
-  const data = await res.json();
-  return {
-    url: data.secure_url,
-    publicId: data.public_id,
-    format: data.format,
-    bytes: data.bytes,
-  };
 }
 
 const formatSize = (bytes) => {
@@ -93,9 +51,9 @@ function TimelineEntry({ entry, onDelete }) {
           width: "10px",
           height: "10px",
           borderRadius: "50%",
-          background: entry.cloudUrl ? "var(--sage)" : "var(--gold)",
+          background: entry.backendId ? "var(--sage)" : "var(--gold)",
           border: "2px solid var(--cream)",
-          boxShadow: entry.cloudUrl
+          boxShadow: entry.backendId
             ? "0 0 0 3px rgba(74,103,65,0.15)"
             : "0 0 0 3px rgba(201,168,76,0.15)",
         }}
@@ -153,46 +111,25 @@ function TimelineEntry({ entry, onDelete }) {
           </div>
         </div>
 
-        {/* Cloud status badge */}
-        {entry.cloudUrl ? (
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.4rem",
-              fontSize: "0.65rem",
-              letterSpacing: "0.08em",
-              textTransform: "uppercase",
-              background: "rgba(74,103,65,0.08)",
-              border: "1px solid rgba(74,103,65,0.2)",
-              color: "var(--sage)",
-              padding: "0.2rem 0.6rem",
-              fontWeight: "600",
-              marginBottom: "0.6rem",
-            }}
-          >
-            ☁️ Secured in Cloud · Cloudinary
-          </div>
-        ) : (
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.4rem",
-              fontSize: "0.65rem",
-              letterSpacing: "0.08em",
-              textTransform: "uppercase",
-              background: "rgba(201,168,76,0.06)",
-              border: "1px solid rgba(201,168,76,0.2)",
-              color: "var(--gold-muted)",
-              padding: "0.2rem 0.6rem",
-              fontWeight: "600",
-              marginBottom: "0.6rem",
-            }}
-          >
-            💾 Local Only · Configure Cloudinary for cloud
-          </div>
-        )}
+        {/* Server status badge */}
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "0.4rem",
+            fontSize: "0.65rem",
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            background: entry.backendId ? "rgba(74,103,65,0.08)" : "rgba(201,168,76,0.06)",
+            border: `1px solid ${entry.backendId ? "rgba(74,103,65,0.2)" : "rgba(201,168,76,0.2)"}`,
+            color: entry.backendId ? "var(--sage)" : "var(--gold-muted)",
+            padding: "0.2rem 0.6rem",
+            fontWeight: "600",
+            marginBottom: "0.6rem",
+          }}
+        >
+          {entry.backendId ? "🔒 Server Secured" : "💾 Local Only"}
+        </div>
 
         {/* SHA-256 Hash */}
         <div
@@ -248,28 +185,6 @@ function TimelineEntry({ entry, onDelete }) {
             {copying ? "✓ Copied!" : "Copy Hash"}
           </button>
 
-          {entry.cloudUrl && (
-            <a
-              href={entry.cloudUrl}
-              target="_blank"
-              rel="noreferrer"
-              style={{
-                fontSize: "0.65rem",
-                letterSpacing: "0.08em",
-                textTransform: "uppercase",
-                background: "rgba(74,103,65,0.08)",
-                border: "1px solid rgba(74,103,65,0.2)",
-                color: "var(--sage)",
-                padding: "0.25rem 0.6rem",
-                cursor: "pointer",
-                fontFamily: "'DM Sans', sans-serif",
-                textDecoration: "none",
-              }}
-            >
-              View in Cloud ↗
-            </a>
-          )}
-
           <button
             onClick={() => onDelete(entry.id)}
             style={{
@@ -321,27 +236,28 @@ export default function EvidencePage({ navigate }) {
         const localUrl = URL.createObjectURL(f);
         const now = new Date();
 
-        let cloudUrl = null;
-        let cloudPublicId = null;
-
-        // Step 2: Upload to Cloudinary if configured
-        if (CLOUDINARY_CONFIGURED) {
-          setUploadProgress((prev) => ({ ...prev, [fileId]: "uploading" }));
-          try {
-            const cloud = await uploadToCloudinary(f);
-            cloudUrl = cloud.url;
-            cloudPublicId = cloud.publicId;
-            setUploadProgress((prev) => ({ ...prev, [fileId]: "done" }));
-          } catch (err) {
-            console.error("Cloudinary upload error:", err);
-            setUploadProgress((prev) => ({ ...prev, [fileId]: "error" }));
-          }
-        } else {
+        // Step 2: Upload to the Nyaya Shield backend — this is what makes
+        // the file citable as evidence_ids on a generated complaint, and
+        // the source of truth for the hash (recomputed server-side).
+        let backendId = null;
+        let backendHash = null;
+        let backendError = null;
+        setUploadProgress((prev) => ({ ...prev, [fileId]: "uploading" }));
+        try {
+          const result = await evidenceApi.upload(f, null, (pct) => {
+            setUploadProgress((prev) => ({ ...prev, [fileId]: `uploading:${pct}` }));
+          });
+          backendId = result.id;
+          backendHash = result.hash;
           setUploadProgress((prev) => ({ ...prev, [fileId]: "done" }));
+        } catch (err) {
+          backendError = err?.response?.data?.detail || "Server upload failed";
+          setUploadProgress((prev) => ({ ...prev, [fileId]: "error" }));
         }
 
         const entry = {
           id: fileId,
+          backendId,
           name: f.name,
           size: f.size,
           mimeType: f.type || "Unknown",
@@ -353,9 +269,9 @@ export default function EvidencePage({ navigate }) {
             ? "audio"
             : "document",
           hash,
+          hashVerified: backendHash ? backendHash === hash : null,
+          backendError,
           localUrl,
-          cloudUrl,
-          cloudPublicId,
           date: now.toLocaleDateString("en-IN", {
             day: "numeric",
             month: "long",
@@ -368,12 +284,21 @@ export default function EvidencePage({ navigate }) {
         };
 
         processed.push(entry);
+
+        if (backendId) {
+          const existingIds = JSON.parse(sessionStorage.getItem("nyaya_evidence_ids") || "[]");
+          sessionStorage.setItem("nyaya_evidence_ids", JSON.stringify([...existingIds, backendId]));
+        }
       }
 
       setFiles((prev) => [...prev, ...processed]);
 
       // Save timeline entries (without localUrl — that's session only)
-      const timelineEntries = processed.map(({ localUrl: _skip, ...rest }) => rest);
+      const timelineEntries = processed.map((entry) => {
+        const { localUrl, ...rest } = entry;
+        void localUrl;
+        return rest;
+      });
       const updatedSaved = [...timelineEntries, ...savedEvidence];
       setSavedEvidence(updatedSaved);
       localStorage.setItem("nyaya_evidence_timeline", JSON.stringify(updatedSaved));
@@ -402,15 +327,12 @@ export default function EvidencePage({ navigate }) {
 
   const downloadReport = () => {
     const entries = savedEvidence;
-    const cloudCount = entries.filter((e) => e.cloudUrl).length;
     const report = `EVIDENCE INTEGRITY REPORT
 Generated by Nyaya Shield — AI-Powered Women's Legal Aid Platform
 Report Date: ${new Date().toLocaleString("en-IN")}
 ${"═".repeat(64)}
 
 Total Files Secured   : ${entries.length}
-Cloud-Backed Files    : ${cloudCount}
-Local-Only Files      : ${entries.length - cloudCount}
 
 ${entries
   .map(
@@ -421,7 +343,6 @@ Name          : ${f.name}
 Size          : ${formatSize(f.size)}
 Type          : ${f.mimeType}
 Uploaded      : ${f.date} at ${f.time}
-Cloud Storage : ${f.cloudUrl ? "✓ Secured in Cloudinary — " + f.cloudUrl : "✗ Local only"}
 SHA-256 Hash  : ${f.hash}
 `
   )
@@ -438,9 +359,6 @@ the time of upload.
 To verify: compute the SHA-256 hash of the original file and compare
 with the hash listed in this report. An exact match confirms the file
 is unchanged and has not been tampered with.
-
-Cloud-backed files are additionally secured with a permanent URL and
-can be retrieved from any device at any time.
 
 ${"═".repeat(64)}
 Nyaya Shield · Women's Legal Aid Platform
@@ -461,8 +379,6 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
     { id: "upload", label: "Upload Evidence" },
     { id: "vault", label: `Evidence Vault (${savedEvidence.length})` },
   ];
-
-  const cloudCount = savedEvidence.filter((e) => e.cloudUrl).length;
 
   return (
     <div style={{ minHeight: "100vh", background: "var(--cream)" }}>
@@ -525,85 +441,10 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
             }}
           >
             Every file is instantly hashed using SHA-256 — a tamper-proof
-            cryptographic fingerprint. Files are also uploaded to Cloudinary
-            cloud storage for permanent, device-independent access.
+            cryptographic fingerprint — both in your browser and again on the
+            Nyaya Shield server, where the hash is independently recomputed.
           </p>
         </div>
-
-        {/* CLOUDINARY STATUS BANNER */}
-        {!CLOUDINARY_CONFIGURED && (
-          <div
-            style={{
-              padding: "1rem 1.5rem",
-              background: "rgba(201,168,76,0.06)",
-              border: "1px solid rgba(201,168,76,0.2)",
-              marginBottom: "1.5rem",
-              display: "flex",
-              alignItems: "flex-start",
-              gap: "0.75rem",
-              animation: "fadeUp 0.6s ease",
-            }}
-          >
-            <span style={{ fontSize: "1.1rem", marginTop: "0.1rem" }}>☁️</span>
-            <div>
-              <p
-                style={{
-                  fontSize: "0.78rem",
-                  fontWeight: "600",
-                  color: "var(--gold-muted)",
-                  letterSpacing: "0.06em",
-                  textTransform: "uppercase",
-                  marginBottom: "0.3rem",
-                }}
-              >
-                Cloud Storage Not Configured
-              </p>
-              <p
-                style={{
-                  fontSize: "0.78rem",
-                  color: "var(--slate)",
-                  lineHeight: "1.6",
-                }}
-              >
-                SHA-256 hashing works perfectly right now. To enable cloud
-                backup:{" "}
-                <strong>
-                  (1) Sign up free at cloudinary.com → (2) Copy Cloud Name →
-                  (3) Create unsigned upload preset → (4) Replace
-                  YOUR_CLOUD_NAME and YOUR_UPLOAD_PRESET at the top of
-                  EvidencePage.jsx
-                </strong>
-              </p>
-            </div>
-          </div>
-        )}
-
-        {CLOUDINARY_CONFIGURED && (
-          <div
-            style={{
-              padding: "0.75rem 1.25rem",
-              background: "rgba(74,103,65,0.06)",
-              border: "1px solid rgba(74,103,65,0.2)",
-              marginBottom: "1.5rem",
-              display: "flex",
-              alignItems: "center",
-              gap: "0.75rem",
-            }}
-          >
-            <span>☁️</span>
-            <p
-              style={{
-                fontSize: "0.78rem",
-                color: "var(--sage)",
-                fontWeight: "600",
-              }}
-            >
-              Cloud Storage Active · {cloudCount} file
-              {cloudCount !== 1 ? "s" : ""} secured in Cloudinary ·{" "}
-              {savedEvidence.length - cloudCount} local only
-            </p>
-          </div>
-        )}
 
         {/* TABS */}
         <div
@@ -708,9 +549,7 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                 }}
               >
                 {processing
-                  ? CLOUDINARY_CONFIGURED
-                    ? "Hashing & uploading to cloud..."
-                    : "Hashing your files..."
+                  ? "Hashing & uploading..."
                   : dragging
                   ? "Drop to secure"
                   : "Drop files here to secure"}
@@ -769,9 +608,9 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                     desc: "Every file gets a unique cryptographic fingerprint. Any change — even one pixel — creates a completely different hash, proving tampering.",
                   },
                   {
-                    icon: "☁️",
-                    title: "Cloud Backup",
-                    desc: "Files uploaded to Cloudinary are permanently stored and accessible from any device, even if your phone is taken or damaged.",
+                    icon: "🔒",
+                    title: "Server-Side Verification",
+                    desc: "Each file is also uploaded to the Nyaya Shield server, where the SHA-256 hash is independently recomputed to confirm nothing changed in transit.",
                   },
                   {
                     icon: "📋",
@@ -820,38 +659,26 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                 <div
                   style={{
                     padding: "1rem 1.5rem",
-                    background: CLOUDINARY_CONFIGURED
-                      ? "rgba(74,103,65,0.06)"
-                      : "rgba(201,168,76,0.06)",
-                    border: `1px solid ${
-                      CLOUDINARY_CONFIGURED
-                        ? "rgba(74,103,65,0.2)"
-                        : "rgba(201,168,76,0.2)"
-                    }`,
+                    background: "rgba(201,168,76,0.06)",
+                    border: "1px solid rgba(201,168,76,0.2)",
                     display: "flex",
                     alignItems: "center",
                     gap: "1rem",
                     marginBottom: "1.5rem",
                   }}
                 >
-                  <span style={{ fontSize: "1.5rem" }}>
-                    {CLOUDINARY_CONFIGURED ? "☁️" : "🛡️"}
-                  </span>
+                  <span style={{ fontSize: "1.5rem" }}>🛡️</span>
                   <div>
                     <p
                       style={{
                         fontSize: "0.78rem",
                         letterSpacing: "0.1em",
                         textTransform: "uppercase",
-                        color: CLOUDINARY_CONFIGURED
-                          ? "var(--sage)"
-                          : "var(--gold-muted)",
+                        color: "var(--gold-muted)",
                         fontWeight: "600",
                       }}
                     >
-                      {CLOUDINARY_CONFIGURED
-                        ? "Evidence Secured with SHA-256 + Cloud Storage"
-                        : "Evidence Integrity Secured Using SHA-256 Hashing"}
+                      Evidence Integrity Secured Using SHA-256 Hashing
                     </p>
                     <p
                       style={{
@@ -1011,30 +838,29 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                             >
                               ✓ SHA-256 Hash Generated
                             </span>
-                            {CLOUDINARY_CONFIGURED && (
-                              <span
-                                style={{
-                                  fontSize: "0.65rem",
-                                  letterSpacing: "0.08em",
-                                  textTransform: "uppercase",
-                                  color:
-                                    file.cloudUrl
-                                      ? "var(--sage)"
-                                      : progress === "uploading"
-                                      ? "var(--gold-muted)"
-                                      : "var(--rust)",
-                                  fontWeight: "600",
-                                }}
-                              >
-                                {file.cloudUrl
-                                  ? "☁️ Cloud Secured"
-                                  : progress === "uploading"
-                                  ? "⏳ Uploading..."
-                                  : progress === "error"
-                                  ? "⚠️ Upload Failed"
-                                  : ""}
-                              </span>
-                            )}
+                            <span
+                              style={{
+                                fontSize: "0.65rem",
+                                letterSpacing: "0.08em",
+                                textTransform: "uppercase",
+                                color: file.backendId
+                                  ? "var(--sage)"
+                                  : file.backendError
+                                  ? "var(--rust)"
+                                  : "var(--gold-muted)",
+                                fontWeight: "600",
+                              }}
+                            >
+                              {file.backendId
+                                ? file.hashVerified
+                                  ? "🔒 Server Verified"
+                                  : "🔒 Server Secured"
+                                : file.backendError
+                                ? `⚠️ ${file.backendError}`
+                                : typeof progress === "string" && progress.startsWith("uploading:")
+                                ? `⏳ Uploading… ${progress.split(":")[1]}%`
+                                : "⏳ Uploading…"}
+                            </span>
                           </div>
 
                           {/* Hash display */}
@@ -1061,16 +887,6 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                             }}
                           >
                             {file.date} · {file.time}
-                            {file.cloudUrl && (
-                              <span
-                                style={{
-                                  marginLeft: "0.75rem",
-                                  color: "var(--sage)",
-                                }}
-                              >
-                                · ☁️ Cloudinary
-                              </span>
-                            )}
                           </p>
                         </div>
 
@@ -1090,27 +906,6 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                           >
                             Copy Hash
                           </button>
-                          {file.cloudUrl && (
-                            <a
-                              href={file.cloudUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              style={{
-                                textAlign: "center",
-                                fontSize: "0.68rem",
-                                letterSpacing: "0.06em",
-                                textTransform: "uppercase",
-                                background: "rgba(74,103,65,0.08)",
-                                border: "1px solid rgba(74,103,65,0.2)",
-                                color: "var(--sage)",
-                                padding: "0.4rem 0.75rem",
-                                fontFamily: "'DM Sans', sans-serif",
-                                textDecoration: "none",
-                              }}
-                            >
-                              View ↗
-                            </a>
-                          )}
                           <button
                             onClick={() => removeFile(file.id)}
                             style={{
@@ -1234,9 +1029,7 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                 </h3>
                 <p style={{ fontSize: "0.8rem", color: "var(--slate)" }}>
                   {savedEvidence.length} file
-                  {savedEvidence.length !== 1 ? "s" : ""} secured ·{" "}
-                  {cloudCount} in cloud ·{" "}
-                  {savedEvidence.length - cloudCount} local
+                  {savedEvidence.length !== 1 ? "s" : ""} secured
                 </p>
               </div>
               {savedEvidence.length > 0 && (
@@ -1252,7 +1045,7 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                     onClick={() => {
                       if (
                         window.confirm(
-                          "Clear all evidence records from this device? Cloud files remain safe."
+                          "Clear all evidence records from this device?"
                         )
                       ) {
                         setSavedEvidence([]);
@@ -1276,28 +1069,6 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                 </div>
               )}
             </div>
-
-            {/* Cloud summary */}
-            {savedEvidence.length > 0 && cloudCount > 0 && (
-              <div
-                style={{
-                  padding: "0.75rem 1.25rem",
-                  background: "rgba(74,103,65,0.05)",
-                  border: "1px solid rgba(74,103,65,0.15)",
-                  marginBottom: "1.5rem",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "0.75rem",
-                }}
-              >
-                <span>☁️</span>
-                <p style={{ fontSize: "0.78rem", color: "var(--sage)" }}>
-                  <strong>{cloudCount} files</strong> are permanently secured in
-                  Cloudinary cloud — accessible from any device, even if this
-                  phone is lost or damaged.
-                </p>
-              </div>
-            )}
 
             {savedEvidence.length === 0 ? (
               <div
@@ -1325,8 +1096,7 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                     marginTop: "0.5rem",
                   }}
                 >
-                  Uploaded files are saved here with timestamps, SHA-256 hashes,
-                  and cloud URLs.
+                  Uploaded files are saved here with timestamps and SHA-256 hashes.
                 </p>
                 <button
                   className="btn-gold"
@@ -1352,7 +1122,7 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
                       "linear-gradient(to bottom, rgba(74,103,65,0.4), rgba(201,168,76,0.2))",
                   }}
                 />
-                {savedEvidence.map((entry, i) => (
+                {savedEvidence.map((entry) => (
                   <TimelineEntry
                     key={entry.id}
                     entry={entry}

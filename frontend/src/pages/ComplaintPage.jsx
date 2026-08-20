@@ -1,4 +1,24 @@
 import { useState, useRef } from "react";
+import { generateComplaintApi } from "../api";
+
+// Mirrors the LAW_SOURCES in Dashboardpage.jsx / backend/logic/classifier.py
+// — every URL was live-checked before being added (see SECURITY.md). No
+// entry means no citation link is shown for it, rather than guessing one.
+const LAW_SOURCES = [
+  ["PWDVA", "https://www.indiacode.nic.in/handle/123456789/2021", "Protection of Women from Domestic Violence Act, 2005 — India Code"],
+  ["Dowry Prohibition", "https://www.indiacode.nic.in/handle/123456789/1679", "Dowry Prohibition Act, 1961 — India Code"],
+  ["POSH", "https://www.indiacode.nic.in/handle/123456789/2104", "Sexual Harassment of Women at Workplace Act, 2013 — India Code"],
+  ["POCSO", "https://www.indiacode.nic.in/handle/123456789/2079", "Protection of Children from Sexual Offences Act, 2012 — India Code"],
+  ["IT Act", "https://www.indiacode.nic.in/handle/123456789/13116", "Information Technology Act, 2000 — India Code"],
+  ["CrPC", "https://www.indiacode.nic.in/handle/123456789/20099", "Bharatiya Nagarik Suraksha Sanhita, 2023 (supersedes CrPC from 1 Jul 2024) — India Code"],
+  ["IPC", "https://www.indiacode.nic.in/handle/123456789/20062", "Bharatiya Nyaya Sanhita, 2023 (supersedes IPC from 1 Jul 2024) — India Code"],
+];
+
+function sourceForLaw(lawName) {
+  const lower = lawName.toLowerCase();
+  const match = LAW_SOURCES.find(([needle]) => lower.includes(needle.toLowerCase()));
+  return match ? { url: match[1], label: match[2] } : null;
+}
 
 const CATEGORY_LAWS = {
   dowry: { title: "Dowry Harassment", laws: ["Section 498A IPC", "Dowry Prohibition Act 1961", "PWDVA 2005"], authority: "Police Station / National Commission for Women" },
@@ -89,6 +109,7 @@ export default function ComplaintPage({ user, navigate }) {
   const [generated, setGenerated] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [complaint, setComplaint] = useState("");
+  const [generatedBy, setGeneratedBy] = useState(null); // "openai" | "template" | null (offline mock)
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState("generate");
   const [timeline, setTimeline] = useState(() => {
@@ -98,7 +119,7 @@ export default function ComplaintPage({ user, navigate }) {
 
   const update = (key, val) => setForm(prev => ({ ...prev, [key]: val }));
 
-  const saveToTimeline = (text) => {
+  const saveToTimeline = (text, source) => {
     const today = new Date();
     const entry = {
       id: Date.now().toString(),
@@ -108,6 +129,7 @@ export default function ComplaintPage({ user, navigate }) {
       time: today.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
       preview: text.slice(0, 120),
       full: text,
+      generatedBy: source || null,
     };
     const updated = [entry, ...timeline];
     setTimeline(updated);
@@ -120,8 +142,30 @@ export default function ComplaintPage({ user, navigate }) {
     localStorage.setItem("nyaya_complaint_timeline", JSON.stringify(updated));
   };
 
-  const generateComplaint = () => {
+  const generateComplaint = async () => {
     setGenerating(true);
+
+    // If this complaint follows a chat conversation, prefer the real
+    // backend draft (OpenAI-or-template, per /api/generate-complaint) over
+    // the client-side mock below — it uses the actual conversation history.
+    const sessionId = sessionStorage.getItem("nyaya_session_id");
+    if (sessionId) {
+      try {
+        const evidenceIds = JSON.parse(sessionStorage.getItem("nyaya_evidence_ids") || "[]");
+        const lang = sessionStorage.getItem("nyaya_lang") || "en";
+        const result = await generateComplaintApi.generate(sessionId, evidenceIds, lang);
+        setComplaint(result.structured_text);
+        setGeneratedBy(result.generated_by);
+        setGenerating(false);
+        setGenerated(true);
+        saveToTimeline(result.structured_text, result.generated_by);
+        setTimeout(() => previewRef.current?.scrollIntoView({ behavior: "smooth" }), 300);
+        return;
+      } catch {
+        // Backend/session unavailable — fall through to the offline mock below.
+      }
+    }
+
     setTimeout(() => {
       const today = new Date();
       const dateStr = today.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
@@ -196,9 +240,10 @@ This document is for reference. Please consult a qualified legal professional.
 Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
 
       setComplaint(text);
+      setGeneratedBy(null);
       setGenerating(false);
       setGenerated(true);
-      saveToTimeline(text);
+      saveToTimeline(text, null);
       setTimeout(() => previewRef.current?.scrollIntoView({ behavior: "smooth" }), 300);
     }, 1800);
   };
@@ -248,9 +293,15 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
             <span style={{ fontSize: "0.72rem", letterSpacing: "0.12em", textTransform: "uppercase", color: "var(--gold-muted)", fontWeight: "600" }}>
               Category: {catInfo.title}
             </span>
-            {catInfo.laws.map(l => (
-              <span key={l} style={{ fontSize: "0.62rem", background: "rgba(201,168,76,0.1)", border: "1px solid rgba(201,168,76,0.2)", color: "var(--gold-muted)", padding: "0.15rem 0.5rem" }}>{l}</span>
-            ))}
+            {catInfo.laws.map(l => {
+              const src = sourceForLaw(l);
+              const style = { fontSize: "0.62rem", background: "rgba(201,168,76,0.1)", border: "1px solid rgba(201,168,76,0.2)", color: "var(--gold-muted)", padding: "0.15rem 0.5rem" };
+              return src ? (
+                <a key={l} href={src.url} target="_blank" rel="noreferrer" title={src.label} style={{ ...style, textDecoration: "none" }}>{l} ↗</a>
+              ) : (
+                <span key={l} style={style}>{l}</span>
+              );
+            })}
           </div>
         </div>
 
@@ -335,19 +386,38 @@ Document ID: NS-${Date.now().toString(36).toUpperCase()}`;
               <div ref={previewRef} style={{ animation: "fadeUp 0.8s cubic-bezier(0.16,1,0.3,1)" }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1rem", flexWrap: "wrap", gap: "0.75rem" }}>
                   <div>
-                    <p style={{ fontSize: "0.72rem", letterSpacing: "0.15em", textTransform: "uppercase", color: "var(--sage)", fontWeight: "600" }}>✓ Complaint Generated & Saved to Folder</p>
+                    <p style={{ fontSize: "0.72rem", letterSpacing: "0.15em", textTransform: "uppercase", color: "var(--sage)", fontWeight: "600", display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                      ✓ Complaint Generated & Saved to Folder
+                      {generatedBy && (
+                        <span style={{
+                          fontSize: "0.62rem", letterSpacing: "0.04em", textTransform: "none",
+                          background: generatedBy === "openai" ? "rgba(41,128,185,0.1)" : "rgba(201,168,76,0.12)",
+                          border: `1px solid ${generatedBy === "openai" ? "rgba(41,128,185,0.3)" : "rgba(201,168,76,0.3)"}`,
+                          color: generatedBy === "openai" ? "#2980B9" : "var(--gold-muted)",
+                          padding: "0.15rem 0.5rem", fontFamily: "'Space Mono', monospace"
+                        }}>
+                          generated_by: {generatedBy}
+                        </span>
+                      )}
+                    </p>
                     <h3 style={{ fontSize: "1.4rem", fontWeight: "300", color: "var(--ink)" }}>Preview & Export</h3>
                   </div>
                   <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
                     <button className="btn-outline" onClick={handleCopy} style={{ padding: "0.6rem 1.2rem", fontSize: "0.75rem" }}>{copied ? "✓ Copied!" : "Copy Text"}</button>
                     <button className="btn-gold" onClick={handleDownload} style={{ padding: "0.6rem 1.2rem", fontSize: "0.75rem" }}>Download .txt</button>
-                    <button className="btn-primary" onClick={() => window.open("https://ncwapps.nic.in/onlinecomplaint.aspx", "_blank")} style={{ padding: "0.6rem 1.2rem" }}>
+                    <button className="btn-primary" onClick={() => window.open("https://ncwapps.nic.in/onlinecomplaintsv2/frmPubRegistration.aspx", "_blank")} style={{ padding: "0.6rem 1.2rem" }}>
                       <span>Submit to NCW →</span>
                     </button>
                     <button className="btn-primary" onClick={() => window.open("https://cybercrime.gov.in", "_blank")} style={{ padding: "0.6rem 1.2rem", background: "var(--sage)" }}>
                       <span style={{ color: "var(--cream)" }}>Cyber Crime Portal →</span>
                     </button>
                   </div>
+                </div>
+
+                <div style={{ marginBottom: "1rem", padding: "0.85rem 1.25rem", background: "rgba(192,57,43,0.05)", border: "1px solid rgba(192,57,43,0.15)" }}>
+                  <p style={{ fontSize: "0.74rem", color: "var(--rust)", lineHeight: "1.6" }}>
+                    ⚠️ This is an AI-assisted drafting aid, not legal advice and not an official FIR or legal filing. Please review it and consult a qualified legal professional before submitting anywhere.
+                  </p>
                 </div>
 
                 <div className="card" style={{ padding: "2.5rem", fontFamily: "'Space Mono', monospace", fontSize: "0.76rem", lineHeight: "1.9", color: "var(--charcoal)", whiteSpace: "pre-wrap", background: "var(--ivory)", borderLeft: "3px solid var(--gold)", maxHeight: "500px", overflowY: "auto" }}>

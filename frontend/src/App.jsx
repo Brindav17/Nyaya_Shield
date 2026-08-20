@@ -1,44 +1,36 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import LoginPage from "./pages/Loginpage";
 import ProfilePage from "./pages/ProfilePage";
 import DashboardPage from "./pages/Dashboardpage";
 import ComplaintPage from "./pages/ComplaintPage";
 import EvidencePage from "./pages/EvidencePage";
+import { useAuth } from "./context/AuthContext";
 import "./index.css";
 
 export default function App() {
+  const { user, logout } = useAuth();
   const [page, setPage] = useState("login");
-  const [user, setUser] = useState(null);
-
-  useEffect(() => {
-    const stored = localStorage.getItem("nyaya_user");
-    if (stored) {
-      setUser(JSON.parse(stored));
-      setPage("dashboard");
-    }
-  }, []);
 
   const navigate = (p) => setPage(p);
 
-  const handleLogin = (userData) => {
-    localStorage.setItem("nyaya_user", JSON.stringify(userData));
-    setUser(userData);
-    setPage("dashboard");
-  };
+  // Called once AuthContext has already registered/logged the user in and
+  // fetched their profile — this just moves the UI forward.
+  const handleLogin = () => setPage("dashboard");
 
   const handleLogout = () => {
-    localStorage.removeItem("nyaya_user");
-    setUser(null);
+    logout();
     setPage("login");
   };
 
+  const loggedIn = !!user;
+
   return (
     <div className="app-root">
-      {page === "login" && <LoginPage onLogin={handleLogin} />}
-      {page === "profile" && <ProfilePage user={user} setUser={setUser} navigate={navigate} onLogout={handleLogout} />}
-      {page === "dashboard" && <DashboardPage user={user} navigate={navigate} onLogout={handleLogout} />}
-      {page === "complaint" && <ComplaintPage user={user} navigate={navigate} />}
-      {page === "evidence" && <EvidencePage navigate={navigate} />}
+      {(!loggedIn || page === "login") && <LoginPage onLogin={handleLogin} />}
+      {loggedIn && page === "profile" && <ProfilePage user={user} navigate={navigate} onLogout={handleLogout} />}
+      {loggedIn && page === "dashboard" && <DashboardPage user={user} navigate={navigate} onLogout={handleLogout} />}
+      {loggedIn && page === "complaint" && <ComplaintPage user={user} navigate={navigate} />}
+      {loggedIn && page === "evidence" && <EvidencePage navigate={navigate} />}
     </div>
   );
 }

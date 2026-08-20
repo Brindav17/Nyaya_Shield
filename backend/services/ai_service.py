@@ -1,15 +1,19 @@
 """
 AI / Complaint generation service.
 
-If OPENAI_API_KEY is set, use OpenAI to produce structured JSON.
-Otherwise fall back to a deterministic template generator so the app
-still works for the hackathon demo without paying anything.
+Tries Groq first (free tier, no billing needed), then OpenAI, then falls
+back to a deterministic template generator — so the app always produces a
+usable complaint regardless of which (if any) API key is configured or
+working.
 """
 import json
+import logging
 from datetime import datetime
-from typing import Dict, Any
+from typing import Dict, Any, Tuple
 
-from app.config import OPENAI_API_KEY, OPENAI_MODEL
+from app.config import OPENAI_API_KEY, OPENAI_MODEL, GROQ_API_KEY, GROQ_MODEL, GROQ_BASE_URL
+
+logger = logging.getLogger("nyaya_shield.ai_service")
 
 CATEGORY_LAWS: Dict[str, Dict[str, Any]] = {
     "dowry": {
@@ -109,11 +113,8 @@ def _template_generate(data: dict) -> dict:
     }
 
 
-def _openai_generate(data: dict) -> dict:
-    """Uses OpenAI to produce the same structured JSON shape."""
-    from openai import OpenAI
-    client = OpenAI(api_key=OPENAI_API_KEY)
-
+def _build_complaint_prompt(data: dict) -> Tuple[str, str]:
+    """Shared system/user prompt for any OpenAI-compatible chat provider."""
     info = CATEGORY_LAWS.get(data.get("category", "general"), CATEGORY_LAWS["general"])
     language = data.get("language", "en")
 
@@ -129,9 +130,18 @@ def _openai_generate(data: dict) -> dict:
         f"Default category info: {json.dumps(info)}\n\n"
         f"User input: {json.dumps(data)}"
     )
+    return system, user
 
+
+def _chat_json_generate(data: dict, api_key: str, model: str, base_url: str = None) -> dict:
+    """Calls any OpenAI-compatible chat-completions endpoint (OpenAI or
+    Groq) and parses the JSON-mode response into the complaint schema."""
+    from openai import OpenAI
+    client = OpenAI(api_key=api_key, base_url=base_url) if base_url else OpenAI(api_key=api_key)
+
+    system, user = _build_complaint_prompt(data)
     resp = client.chat.completions.create(
-        model=OPENAI_MODEL,
+        model=model,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         response_format={"type": "json_object"},
         temperature=0.3,
@@ -139,11 +149,34 @@ def _openai_generate(data: dict) -> dict:
     return json.loads(resp.choices[0].message.content)
 
 
-def generate_complaint(data: dict) -> dict:
-    """Primary entry point. Falls back to template on any AI failure."""
+def _groq_generate(data: dict) -> dict:
+    return _chat_json_generate(data, GROQ_API_KEY, GROQ_MODEL, GROQ_BASE_URL)
+
+
+def _openai_generate(data: dict) -> dict:
+    return _chat_json_generate(data, OPENAI_API_KEY, OPENAI_MODEL)
+
+
+def generate_complaint(data: dict) -> Tuple[dict, str]:
+    """Primary entry point. Tries Groq, then OpenAI, then falls back to
+    the deterministic template — each wrapped in try/except (not a startup
+    check) so a runtime failure (rate limit, no quota, network error, bad
+    response) falls back gracefully instead of crashing the request.
+
+    Returns (structured_complaint, generated_by) where generated_by is
+    "groq" | "openai" | "template" — callers surface this so the
+    frontend/tester can see which path produced the draft.
+    """
+    if GROQ_API_KEY:
+        try:
+            return _groq_generate(data), "groq"
+        except Exception as e:
+            # Never log the exception body as-is: some SDK errors echo
+            # request context. Log only the exception type for debugging.
+            logger.warning("Groq generation failed (%s), trying next fallback", type(e).__name__)
     if OPENAI_API_KEY:
         try:
-            return _openai_generate(data)
+            return _openai_generate(data), "openai"
         except Exception as e:
-            print(f"[ai_service] OpenAI failed, falling back to template: {e}")
-    return _template_generate(data)
+            logger.warning("OpenAI generation failed (%s), falling back to template", type(e).__name__)
+    return _template_generate(data), "template"

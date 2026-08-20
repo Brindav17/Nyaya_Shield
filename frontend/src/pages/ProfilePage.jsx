@@ -1,21 +1,28 @@
 import { useState, useEffect } from "react";
 
-export default function ProfilePage({ user, setUser, navigate, onLogout }) {
+export default function ProfilePage({ user, navigate, onLogout }) {
+  const extra = (() => {
+    try { return JSON.parse(localStorage.getItem("nyaya_profile_extra") || "{}"); } catch { return {}; }
+  })();
+
   const [form, setForm] = useState({
     name: user?.name || "",
     phone: user?.phone || "",
     email: user?.email || "",
-    city: user?.city || "",
-    emergency: user?.emergency || "",
-    age: user?.age || "",
+    city: extra.city || "",
+    emergency: extra.emergency || "",
+    age: extra.age || "",
   });
   const [saved, setSaved] = useState(false);
 
   const update = (key, val) => setForm(prev => ({ ...prev, [key]: val }));
 
   const handleSave = () => {
-    localStorage.setItem("nyaya_user", JSON.stringify(form));
-    setUser(form);
+    // Extended profile fields (city, emergency contact, age) are a
+    // convenience for auto-filling complaint forms — kept in localStorage
+    // separately from the account (name/email/phone), which lives on the
+    // server and is identified by the in-memory JWT, not by this cache.
+    localStorage.setItem("nyaya_profile_extra", JSON.stringify(form));
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   };

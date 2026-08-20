@@ -1,10 +1,15 @@
 node_modules/
 frontend/node_modules/
-backend/__pycache__/
-__pycache__/
+backend/storage/
+backend/.venv/
+backend/.pytest_cache/
+**/__pycache__/
 .env
 *.pyc
 test.db
+backend/test_*.db
 dist/
 build/
 .vscode/
+frontend/.env.local
+.claude/
