@@ -104,13 +104,14 @@ def _chat_client_and_model():
     return None, None, None
 
 
-_LANGUAGE_NAMES = {"en": "English", "hi": "Hindi", "kn": "Kannada"}
-
-
-def answer_with_rag(question: str, situation: str = "", language: str = "en") -> RagResult:
-    """Retrieve + generate a grounded answer. Returns success=False on any
-    failure or if nothing sufficiently relevant was found — callers should
-    fall back to the static classifier-based answer in that case."""
+def answer_with_rag(question: str, situation: str = "") -> RagResult:
+    """Retrieve + generate a grounded answer, always in English. Returns
+    success=False on any failure or if nothing sufficiently relevant was
+    found — callers should fall back to the static classifier-based answer
+    in that case. Callers that need a different language should translate
+    the returned answer themselves (see services/translation_service.py) —
+    generation is kept English-only here so translation behavior is
+    consistent regardless of which path produced the text."""
     try:
         top = _retrieve(question, RAG_TOP_K)
         if not top or top[0][1] < RAG_MIN_SIMILARITY:
@@ -124,7 +125,6 @@ def answer_with_rag(question: str, situation: str = "", language: str = "en") ->
         for i, (doc, score) in enumerate(top, start=1):
             context_lines.append(f"[{i}] {doc['title']}: {doc['text']} (Source: {doc['source_label']})")
 
-        language_name = _LANGUAGE_NAMES.get(language, "English")
         system = (
             "You are a legal-information assistant for Nyaya Shield, a women's safety "
             "complaint-assistance tool in India. Answer the user's question using ONLY "
@@ -135,12 +135,7 @@ def answer_with_rag(question: str, situation: str = "", language: str = "en") ->
             "than filling the gap with something unverified. Keep the answer concise, "
             "specific to their situation where possible, and end with one line noting "
             "this is informational, not a substitute for legal advice. "
-            f"Write your entire answer in {language_name} (language code: {language}) — "
-            "the CONTEXT documents are in English, but your answer must not be, unless "
-            "the language code is 'en'. Keep legal terms/section names/act names as "
-            "commonly written (often kept in English/Latin script) even when the "
-            "surrounding sentence is in another language, matching how this app's own "
-            "existing content mixes languages."
+            "Write your entire answer in English."
         )
         user_prompt = (
             f"SITUATION (from the conversation so far, may be empty): {situation or 'Not provided.'}\n\n"

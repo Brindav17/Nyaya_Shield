@@ -21,6 +21,7 @@ from models.complaint import DRAFTING_DISCLAIMER
 from models.legal_qa import LegalQARequest, LegalQAResponse
 from rag.legal_sections import LEGAL_SECTIONS
 from services.rag_service import answer_with_rag
+from services.translation_service import translate_text
 
 router = APIRouter(tags=["legal-qa"])
 logger = logging.getLogger("nyaya_shield.legal_qa")
@@ -87,15 +88,16 @@ def _fallback_answer(question: str) -> LegalQAResponse:
 @router.post("/legal-qa", response_model=LegalQAResponse)
 @limiter.limit(RATE_LIMIT_CHAT)
 def legal_qa(request: Request, body: LegalQARequest):
+    language = body.language or "en"
     situation = _recent_situation(body.session_id)
-    result = answer_with_rag(body.question, situation, body.language or "en")
+    result = answer_with_rag(body.question, situation)
 
     if result.success:
         logger.info(
             "legal_qa answered via RAG sources=%s",
             [s.id for s in result.sources],
         )
-        return LegalQAResponse(
+        response = LegalQAResponse(
             answer=result.answer,
             mode="rag",
             provider=result.provider,
@@ -107,6 +109,11 @@ def legal_qa(request: Request, body: LegalQARequest):
             category=None,
             disclaimer=DRAFTING_DISCLAIMER,
         )
+    else:
+        logger.info("legal_qa falling back to static classifier content")
+        response = _fallback_answer(body.question)
 
-    logger.info("legal_qa falling back to static classifier content")
-    return _fallback_answer(body.question)
+    if language != "en":
+        response.answer = translate_text(response.answer, language)
+        response.disclaimer = translate_text(response.disclaimer, language)
+    return response

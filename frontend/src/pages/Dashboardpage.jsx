@@ -730,17 +730,25 @@ function BotResponse({ data }) {
 
 // ── MAIN COMPONENT ────────────────────────────────────────────────────────────
 export default function DashboardPage({ user, navigate, onLogout }) {
-  // Language switching UI was removed; the app is English-only for now.
-  // The underlying trilingual content (T, RESPONSE_CONTENT, etc.) is left
-  // in place rather than deleted, in case it's wired back up later.
-  const lang = "en";
+  // Language selection persists across reloads. Static UI/response text
+  // switches immediately via T / RESPONSE_CONTENT; LLM-generated answers
+  // and complaint drafts are translated server-side via MarianMT for
+  // "hi"/"kn" (see backend/services/translation_service.py).
+  // sessionStorage (not localStorage) so it lines up with the key
+  // ComplaintPage.jsx already reads when passing `language` through to
+  // POST /api/generate-complaint.
+  const [lang, setLang] = useState(() => sessionStorage.getItem("nyaya_lang") || "en");
   const t = T[lang];
+
+  useEffect(() => {
+    sessionStorage.setItem("nyaya_lang", lang);
+  }, [lang]);
 
   const loadHistory = () => {
     try {
       const saved = localStorage.getItem("nyaya_chat_history");
       if (saved) return JSON.parse(saved);
-      const welcomeLang = "en";
+      const welcomeLang = lang;
       return [{
         type: "bot",
         data: {
@@ -1007,6 +1015,19 @@ export default function DashboardPage({ user, navigate, onLogout }) {
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                 <div style={{ width: "8px", height: "8px", borderRadius: "50%", background: "var(--sage-light)", animation: "pulseGold 2s infinite" }} />
                 <span style={{ fontSize: "0.7rem", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--sage)" }}>{t.secure}</span>
+              </div>
+              <div style={{ display: "flex", border: "1px solid rgba(26,20,16,0.15)" }}>
+                {[["en", "EN"], ["hi", "हिं"], ["kn", "ಕನ"]].map(([code, label]) => (
+                  <button key={code} onClick={() => setLang(code)}
+                    style={{
+                      background: lang === code ? "var(--gold)" : "none",
+                      color: lang === code ? "#fff" : "var(--slate)",
+                      border: "none", fontSize: "0.7rem", fontWeight: lang === code ? "600" : "400",
+                      padding: "0.3rem 0.6rem", cursor: "pointer", fontFamily: "'DM Sans', sans-serif",
+                    }}>
+                    {label}
+                  </button>
+                ))}
               </div>
               <button onClick={() => { localStorage.removeItem("nyaya_chat_history"); window.location.reload(); }}
                 style={{ background: "none", border: "1px solid rgba(26,20,16,0.15)", fontSize: "0.68rem", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--slate)", padding: "0.3rem 0.75rem", cursor: "pointer", fontFamily: "'DM Sans', sans-serif" }}>
