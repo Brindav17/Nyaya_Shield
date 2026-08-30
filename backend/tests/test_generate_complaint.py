@@ -12,11 +12,39 @@ def test_generate_complaint_falls_back_to_template_when_key_missing(monkeypatch)
     assert structured["category"] == "domestic"
 
 
-def test_build_complaint_prompt_includes_requested_language():
+def test_build_complaint_prompt_always_drafts_in_english():
+    # Drafting always happens in English; a requested language is applied
+    # afterwards via MarianMT translation in generate_complaint().
     system_prompt, _ = ai_service._build_complaint_prompt(
         {"category": "domestic", "description": "x", "language": "hi"}
     )
-    assert "language code: hi" in system_prompt
+    assert "Write in English" in system_prompt
+
+
+def test_generate_complaint_translates_result_when_language_requested(monkeypatch):
+    monkeypatch.setattr(ai_service, "GROQ_API_KEY", "")
+    monkeypatch.setattr(ai_service, "OPENAI_API_KEY", "")
+
+    captured = {}
+
+    def fake_translate_text(text, target_lang):
+        captured.setdefault("text_calls", []).append((text, target_lang))
+        return f"[{target_lang}] {text}"
+
+    def fake_translate_list(items, target_lang):
+        captured["list_call"] = (items, target_lang)
+        return [f"[{target_lang}] {i}" for i in items]
+
+    monkeypatch.setattr(ai_service, "translate_text", fake_translate_text)
+    monkeypatch.setattr(ai_service, "translate_list", fake_translate_list)
+
+    structured, generated_by = ai_service.generate_complaint(
+        {"category": "domestic", "victimName": "Test", "description": "It happened at home.", "language": "kn"}
+    )
+    assert generated_by == "template"
+    assert structured["full_text"].startswith("[kn] ")
+    assert structured["title"].startswith("[kn] ")
+    assert all(target == "kn" for _, target in captured["text_calls"])
 
 
 def test_generate_complaint_endpoint_passes_language_through(app_client, monkeypatch):

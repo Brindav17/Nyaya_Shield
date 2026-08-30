@@ -100,40 +100,29 @@ def test_answer_with_rag_success_with_mocked_groq(monkeypatch):
     assert "Write your entire answer in English" in captured_kwargs["messages"][0]["content"]
 
 
-def test_answer_with_rag_tells_the_model_which_language_to_answer_in(monkeypatch):
-    fake_doc = {
-        "id": "x", "title": "x", "text": "x",
-        "source_url": "https://example.com", "source_label": "x",
-    }
-    monkeypatch.setattr(rag_service, "_retrieve", lambda q, k: [(fake_doc, 0.9)])
+def test_legal_qa_endpoint_translates_answer_when_language_requested(app_client, monkeypatch):
+    # RAG/fallback generation always happens in English; a non-English
+    # `language` is applied afterwards via MarianMT translation
+    # (services/translation_service.py) at the route layer.
+    import routes.legal_qa as legal_qa_route
 
-    captured_kwargs = {}
+    captured = {}
 
-    class FakeMessage:
-        content = "answer"
+    def fake_translate(text, target_lang):
+        captured["text"] = text
+        captured["target_lang"] = target_lang
+        return f"[{target_lang}] {text}"
 
-    class FakeChoice:
-        message = FakeMessage()
+    monkeypatch.setattr(legal_qa_route, "translate_text", fake_translate)
 
-    class FakeCompletion:
-        choices = [FakeChoice()]
-
-    class FakeCompletions:
-        def create(self, **kwargs):
-            captured_kwargs.update(kwargs)
-            return FakeCompletion()
-
-    class FakeChat:
-        completions = FakeCompletions()
-
-    fake_client = type("C", (), {})()
-    fake_client.chat = FakeChat()
-    monkeypatch.setattr(rag_service, "_chat_client_and_model", lambda: (fake_client, "m", "groq"))
-
-    rag_service.answer_with_rag("what does POSH act say", language="hi")
-    system_prompt = captured_kwargs["messages"][0]["content"]
-    assert "Hindi" in system_prompt
-    assert "language code: hi" in system_prompt
+    resp = app_client.post(
+        "/api/legal-qa", json={"question": "what does the POSH Act say", "language": "hi"}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert captured["target_lang"] == "hi"
+    assert body["answer"].startswith("[hi] ")
+    assert body["disclaimer"].startswith("[hi] ")
 
 
 def test_legal_qa_endpoint_falls_back_gracefully_when_rag_unavailable(app_client, monkeypatch):

@@ -38,6 +38,19 @@ LOCAL_EMBEDDING_MODEL = os.getenv("LOCAL_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 RAG_MIN_SIMILARITY = float(os.getenv("RAG_MIN_SIMILARITY", "0.25"))
 RAG_TOP_K = int(os.getenv("RAG_TOP_K", "5"))
 
+# --- Translation (MarianMT, local — no API key, no quota) ---
+# Applied as a post-processing step on top of the English text the app
+# already produces (LLM answers/drafts, template/static fallback content)
+# so translation behaves consistently no matter which path generated the
+# English original — see services/translation_service.py. Models download
+# from the HuggingFace Hub on first use and are cached locally after that.
+TRANSLATION_ENABLED = os.getenv("TRANSLATION_ENABLED", "true").lower() == "true"
+EN_HI_MODEL = os.getenv("EN_HI_MODEL", "Helsinki-NLP/opus-mt-en-hi")
+# Helsinki-NLP has no dedicated en->kn pair; opus-mt-en-dra is a single
+# model covering several Dravidian languages (Kannada/Malayalam/Tamil/
+# Telugu), selected per-request via a ">>kan<<" target-language token.
+EN_KN_MODEL = os.getenv("EN_KN_MODEL", "Helsinki-NLP/opus-mt-en-dra")
+
 # --- New: evidence upload, CORS, rate limiting ---
 EVIDENCE_STORAGE_DIR = os.getenv("EVIDENCE_STORAGE_DIR", "storage/evidence")
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "10"))

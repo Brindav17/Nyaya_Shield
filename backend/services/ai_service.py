@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Dict, Any, Tuple
 
 from app.config import OPENAI_API_KEY, OPENAI_MODEL, GROQ_API_KEY, GROQ_MODEL, GROQ_BASE_URL
+from services.translation_service import translate_list, translate_text
 
 logger = logging.getLogger("nyaya_shield.ai_service")
 
@@ -114,14 +115,18 @@ def _template_generate(data: dict) -> dict:
 
 
 def _build_complaint_prompt(data: dict) -> Tuple[str, str]:
-    """Shared system/user prompt for any OpenAI-compatible chat provider."""
+    """Shared system/user prompt for any OpenAI-compatible chat provider.
+    Always drafts in English — a requested non-English language (see
+    `generate_complaint`) is applied afterwards via MarianMT translation
+    (services/translation_service.py) so translation behavior is
+    consistent whether the draft came from an LLM or the template
+    fallback."""
     info = CATEGORY_LAWS.get(data.get("category", "general"), CATEGORY_LAWS["general"])
-    language = data.get("language", "en")
 
     system = (
         "You are an Indian legal-aid drafting assistant. "
         "Produce an FIR-ready formal complaint. Be factual, respectful, and avoid invented details. "
-        f"Write in language code: {language}. Return ONLY valid JSON matching the schema."
+        "Write in English. Return ONLY valid JSON matching the schema."
     )
     user = (
         "Draft a complaint with the following input and return JSON with keys: "
@@ -157,11 +162,27 @@ def _openai_generate(data: dict) -> dict:
     return _chat_json_generate(data, OPENAI_API_KEY, OPENAI_MODEL)
 
 
+def _translate_structured(structured: dict, language: str) -> dict:
+    """Translates the user-facing text fields of a generated complaint.
+    `applicable_laws` and `authority` are left in English, matching how
+    this app's other content keeps act/section names and official body
+    names in their commonly-written form even in a translated sentence."""
+    structured = dict(structured)
+    structured["title"] = translate_text(structured.get("title", ""), language)
+    structured["facts"] = translate_list(structured.get("facts", []), language)
+    structured["prayer"] = translate_text(structured.get("prayer", ""), language)
+    structured["full_text"] = translate_text(structured.get("full_text", ""), language)
+    return structured
+
+
 def generate_complaint(data: dict) -> Tuple[dict, str]:
     """Primary entry point. Tries Groq, then OpenAI, then falls back to
     the deterministic template — each wrapped in try/except (not a startup
     check) so a runtime failure (rate limit, no quota, network error, bad
     response) falls back gracefully instead of crashing the request.
+    Drafting always happens in English; if data["language"] requests
+    Hindi/Kannada, the result is translated afterwards via MarianMT
+    (services/translation_service.py).
 
     Returns (structured_complaint, generated_by) where generated_by is
     "groq" | "openai" | "template" — callers surface this so the
@@ -169,14 +190,26 @@ def generate_complaint(data: dict) -> Tuple[dict, str]:
     """
     if GROQ_API_KEY:
         try:
-            return _groq_generate(data), "groq"
+            structured, generated_by = _groq_generate(data), "groq"
         except Exception as e:
             # Never log the exception body as-is: some SDK errors echo
             # request context. Log only the exception type for debugging.
             logger.warning("Groq generation failed (%s), trying next fallback", type(e).__name__)
-    if OPENAI_API_KEY:
+            structured, generated_by = None, None
+    else:
+        structured, generated_by = None, None
+
+    if structured is None and OPENAI_API_KEY:
         try:
-            return _openai_generate(data), "openai"
+            structured, generated_by = _openai_generate(data), "openai"
         except Exception as e:
             logger.warning("OpenAI generation failed (%s), falling back to template", type(e).__name__)
-    return _template_generate(data), "template"
+            structured, generated_by = None, None
+
+    if structured is None:
+        structured, generated_by = _template_generate(data), "template"
+
+    language = data.get("language", "en")
+    if language != "en":
+        structured = _translate_structured(structured, language)
+    return structured, generated_by

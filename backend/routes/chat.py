@@ -15,6 +15,7 @@ from db.mongo import chat_sessions_collection
 from logic.classifier import classify, get_guidance
 from models.chat import ChatRequest, ChatResponse
 from routes.user import get_current_user_optional
+from services.translation_service import translate_text
 
 router = APIRouter(tags=["chat"])
 logger = logging.getLogger("nyaya_shield.chat")
@@ -92,9 +93,15 @@ def chat(request: Request, body: ChatRequest, user=Depends(get_current_user_opti
 
     logger.info("chat message classified session=%s category=%s", str(session["_id"]), category)
 
+    # Stored messages stay English (classification of future turns only
+    # reads user messages, never bot ones, so this doesn't affect that) —
+    # only the text sent back to the user is translated.
+    language = body.language or "en"
+    reply_for_user = translate_text(reply_text, language) if language != "en" else reply_text
+
     return ChatResponse(
         session_id=str(session["_id"]),
-        reply=reply_text,
+        reply=reply_for_user,
         category=category,
         confidence=confidence,
         ready_for_complaint=ready_for_complaint,
